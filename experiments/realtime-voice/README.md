@@ -45,9 +45,11 @@ connection and audio tracks. Use headphones to reduce echo.
 cd experiments/realtime-voice
 python3 -m unittest -v test_server.py
 node --check app.js
+node test_app.js
 ```
 
-Tests require no API key and make no live OpenAI requests. Browser audio,
+Tests require no API key and make no live OpenAI requests. Two browser-simulation
+checks ensure a canceled or denied microphone prompt leaves capture off. Browser audio,
 authentication with your actual API account, latency, cost, microphone,
 speaker output, and barge-in still require a real manual test.
 
