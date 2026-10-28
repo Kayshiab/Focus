@@ -87,6 +87,23 @@ def test_local_unstarted_task_cancels_without_external_action(client):
     assert result.json()["state"] == "canceled_verified"
 
 
+def test_waiting_for_approval_cancellation_requires_verification(client):
+    task = create(client, "waiting-for-approval")
+    client.post(f"/v1/demo/tasks/{task['id']}/begin", headers=HEADERS)
+    # The underlying service may still be active while waiting for approval.
+    from focus_backend import store
+    waiting = store.transition(task["id"], store.WAITING)
+    assert waiting["state"] == "waiting_for_approval"
+    requested = client.post(f"/v1/tasks/{task['id']}/cancel", headers=HEADERS)
+    assert requested.status_code == 200
+    assert requested.json()["state"] == "cancellation_requested"
+    confirmed = client.post(
+        f"/v1/demo/tasks/{task['id']}/resolve",
+        headers=HEADERS, json={"outcome": "canceled_verified"},
+    )
+    assert confirmed.json()["state"] == "canceled_verified"
+
+
 def test_unknown_outcome_must_not_be_called_failure_or_retried(client):
     task = create(client, "uncertain")
     client.post(f"/v1/demo/tasks/{task['id']}/begin", headers=HEADERS)
