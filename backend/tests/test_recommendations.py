@@ -94,3 +94,34 @@ def test_draft_send_needs_approved_exact_revision_and_identity():
 def test_contact_ambiguity_is_not_guessed():
     contacts=[("Alex Lee","one@example.com"),("Alex Lee","two@example.com")]
     assert len(matching_contacts("Alex",contacts))==2
+
+
+def test_notifications_are_private_to_owning_session(api):
+    one = session(api)
+    response = api.post("/v1/sessions", json={"client_session_id":"other"}, headers=H)
+    assert response.status_code == 201
+    two = response.json()["id"]
+    ident = task(api, "private-task", one)
+    api.post(f"/v1/demo/tasks/{ident}/begin",headers=H)
+    api.post(f"/v1/demo/tasks/{ident}/resolve", headers=H,
+             json={"outcome":"completed_verified"})
+    own = api.get(f"/v1/sessions/{one}/notifications", headers=H).json()
+    assert len(own) == 1
+    assert api.get(f"/v1/sessions/{two}/notifications",headers=H).json() == []
+    assert api.post(
+        f"/v1/sessions/{two}/notifications/{own[0]['id']}/ack", headers=H
+    ).status_code == 404
+    assert len(api.get(f"/v1/sessions/{one}/notifications", headers=H).json()) == 1
+    assert api.put(f"/v1/sessions/{two}/state",headers=H,
+                   json={"state":"speaking","playback_task_id":ident}).status_code == 404
+
+
+def test_duplicate_request_id_cannot_be_reused_by_other_session(api):
+    first = session(api)
+    second = api.post("/v1/sessions",json={"client_session_id":"second"}, headers=H).json()["id"]
+    original = task(api, "same-key", first)
+    collision = api.post("/v1/tasks", headers=H,
+                         json={"client_request_id":"same-key","session_id":second})
+    assert collision.status_code == 409
+    assert store.get_session(second)["foreground_task_id"] is None
+    assert store.get_task(original)["session_id"] == first
