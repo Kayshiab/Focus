@@ -14,7 +14,7 @@ OPENAI_API_KEY from the environment. The browser never receives the main key.
 
 ## Design choices
 
-- Isolate in experiments/realtime-voice and its own branch from \`main\`.
+- Isolate in experiments/realtime-voice and its own branch from `main`.
 - Use native WebRTC, no JavaScript framework or local audio transcoding.
 - Use semantic voice activity detection to support natural pauses, follow-ups,
   and model-supported interruption of speech.
