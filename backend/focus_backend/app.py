@@ -1,4 +1,4 @@
-"""Local-only Focus API. Real AI, wearable audio, and email are NOT wired yet."""
+"""Local-only Focus API. Optional Gemini voice experiment; wearable audio and email are not wired."""
 from __future__ import annotations
 import os
 import secrets
@@ -201,3 +201,8 @@ def demo_begin(task_id: str) -> dict:
           dependencies=[Depends(require_dev_token), Depends(require_demo)])
 def demo_resolve(task_id: str, payload: DemoResolution) -> dict:
     return advance(task_id, payload.outcome)
+
+
+# Voice is isolated from task state and consequential actions.
+from .voice.routes import router as voice_router
+app.include_router(voice_router)
