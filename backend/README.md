@@ -1,24 +1,31 @@
-# Focus backend — v0.1
+# Focus backend — provisional V1 v0.2
 
-Small, **local-only** prototype for Focus's backend task ledger. Based on the
-[Focus living design specification](https://docs.google.com/document/d/1dCO9YZbGr0VSvAW0ZeoV7Gs98lONLFaMflQvwW78_U0/edit).
+This branch now includes a local-only backend task ledger and simulated device sessions.
 
-## What works
+## Implemented prototype behavior
 
-- Task creation with a client-generated request ID and duplicate-request protection.
-- Durable, SQLite-backed task states independent of the ear device's connection.
-- Multiple tasks without automatically abandoning older unfinished tasks.
-- Cancellation addressed to a specific task; a remote cancellation request is **not**
-  reported as a confirmed stop.
-- Distinct `completed_verified`, `failed_confirmed`, and `outcome_unknown`
-  states (in this version only simulated).
-- Simple development-token check; API refuses task requests without the token.
-- Optional demo endpoints and automated tests.
+- Separate device state from task state. Backend task records survive session changes.
+- Idle or sleeping tap starts a new conversation even when cloud work is ongoing.
+- A tap during active foreground processing requests cancellation of that task only;
+  a tap during another task's spoken update stops playback only.
+- Store important verified/uncertain task updates and queue them until the simulated
+  device is idle; updates remain pending until a playback acknowledgment.
+- Email policy helpers prevent send approval without explicit authentication
+  and approval of the exact recipient and draft revision. **No real email can send.**
+- An optional fixed-capacity audio chunk queue exists as portable C++ logic.
+  It is **RAM only**, not integrated into ESP32 microphone/Wi-Fi hardware,
+  and **cannot** preserve speech through power loss.
+- Tests for task, notification, approval, and tap policies (Python and portable C++).
 
-**Not built:** Wi-Fi device identity, cloud AI, microphone/audio transport, speech
-recognition, speech synthesis, speaker verification, background workers, an external
-provider's status reconciliation, email OAuth/drafts/send, and deployment security.
-There is no actual external work happening in this prototype.
+## Important unfinished work
+
+No cloud AI API, streaming speech-to-text, actual device firmware, real device
+authentication, account-isolated notifications, contact integration, Gmail OAuth
+or verified email sending is implemented. The task API uses a shared development
+token; notification records are global and therefore only suitable for a
+single-user local simulation. Do not deploy it publicly or use real private
+conversation content. Goldfish defaults remain revisable; see
+[implementation defaults](../docs/v1-implementation-defaults.md).
 
 ## Run locally
 
@@ -71,7 +78,7 @@ python -m pip install -e ".[dev]"
 pytest -q
 ```
 
-## Deliberately unresolved
+## Engineering still pending
 
 Do not implement the tap-to-task selection rule before **Goldfish G01** is decided.
 The backend requires an explicit task ID; device input mapping belongs in firmware.
