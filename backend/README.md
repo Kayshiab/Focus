@@ -32,10 +32,12 @@ python -m pip install -e ".[dev]"
 export FOCUS_DEV_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
 export FOCUS_DB_PATH="focus-dev.sqlite3"
 export FOCUS_ENABLE_DEMO_ENDPOINTS="1"  # local simulator ONLY
-uvicorn focus_backend.app:app --host 127.0.0.1 --port 8000
+uvicorn focus_backend.app:app --host 127.0.0.1 --port 8000 &
+FOCUS_SERVER_PID=$!
 ```
 
-With the server running, in a second terminal (using the **same** token):
+For a quick manual request, use the **same terminal**, which already has the
+development token exported. Run:
 
 ```bash
 curl http://127.0.0.1:8000/health
@@ -44,6 +46,11 @@ curl -H "X-Focus-Dev-Token: $FOCUS_DEV_TOKEN" \
   -d '{"client_request_id":"my-first-demo-1"}' \
   http://127.0.0.1:8000/v1/tasks
 ```
+
+When finished, stop the local server with `kill "$FOCUS_SERVER_PID"`.
+Alternatively, run `uvicorn` in the foreground and supply the **same**
+development token in any separate terminal; environment variables are not
+automatically shared between terminal windows.
 
 Use the returned task ID with `GET /v1/tasks/{id}` and
 `POST /v1/tasks/{id}/cancel`. For the simulator only,
