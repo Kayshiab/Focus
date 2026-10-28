@@ -18,6 +18,7 @@ function cleanup(message = "Disconnected. Your microphone is off.") {
   generation++;
   const active = current;
   current = null;
+  if (active?.sessionLimit) clearTimeout(active.sessionLimit);
   if (active) {
     active.abort.abort();
     try { active.dc?.close(); } catch (_) {}
@@ -62,7 +63,7 @@ async function start() {
   }
 
   const id = ++generation;
-  const active = { abort: new AbortController(), pc: null, dc: null, stream: null };
+  const active = { abort: new AbortController(), pc: null, dc: null, stream: null, sessionLimit: null };
   current = active;
   startButton.disabled = true;
   stopButton.disabled = false;
@@ -85,7 +86,14 @@ async function start() {
     });
     pc.addEventListener("connectionstatechange", () => {
       if (id !== generation) return;
-      if (pc.connectionState === "connected") status("Connected. Speak naturally.");
+      if (pc.connectionState === "connected") {
+        status("Connected. Speak naturally. This demo ends automatically after 10 minutes.");
+        if (!active.sessionLimit) {
+          active.sessionLimit = setTimeout(() => {
+            if (id === generation) cleanup("Session limit reached (10 minutes). Microphone off.");
+          }, 10 * 60 * 1000);
+        }
+      }
       if (pc.connectionState === "disconnected") status("Connection interrupted…");
       if (pc.connectionState === "failed" || pc.connectionState === "closed") {
         cleanup("Voice connection ended. Your microphone is off.");
