@@ -33,7 +33,7 @@ the XIAO, the audio transport will need a separate design and testing.
 3. Open http://127.0.0.1:8765 in a browser on the same computer.
 4. Enter the development password, then click **Start conversation**.
 5. Allow microphone access; talk and listen. Use **Stop & disconnect**
-   when done, and stop the Python process with Ctrl-C.
+   when done. The browser automatically disconnects after 10 minutes of connection\n   to reduce the chance of accidental API usage. Stop the Python process with Ctrl-C.
 
 The browser only starts capture after Start, and Stop closes the peer
 connection and audio tracks. Use headphones to reduce echo.
