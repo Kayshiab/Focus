@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Focus · Voice experiment</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <main>
+    <p class="eyebrow">FOCUS / LOCAL EXPERIMENT</p>
+    <h1>Voice conversation</h1>
+    <p>Test Focus using this computer's microphone and speakers. No wearable or Gmail connection.</p>
+    <label for="password">Local development password</label>
+    <input id="password" type="password" autocomplete="off" spellcheck="false"
+           placeholder="Password from your terminal" required>
+    <div class="actions">
+      <button type="button" id="start">Start conversation</button>
+      <button type="button" id="stop" disabled>Stop &amp; disconnect</button>
+    </div>
+    <p id="status" role="status" aria-live="polite">Not connected. Your microphone is off.</p>
+    <audio id="voice" autoplay playsinline></audio>
+    <p class="note">This demo listens after you press Start. The AI handles pauses and can be interrupted.
+      It cannot send emails or perform other real-world actions. Stop disconnects the microphone.</p>
+  </main>
+</body>
+</html>
