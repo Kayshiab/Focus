@@ -17,6 +17,15 @@ This branch now includes a local-only backend task ledger and simulated device s
   and **cannot** preserve speech through power loss.
 - Tests for task, notification, approval, and tap policies (Python and portable C++).
 
+## Astra's next milestone: Gemini Live voice
+
+The **approved build handoff** is [Gemini Live backend implementation plan](../docs/gemini-live-backend-handoff.md).
+It specifies **Option A now** (one configurable AI provider, Gemini first), a
+small replaceable voice adapter, computer microphone/speaker proof first, and
+XIAO integration only after the computer demo works. Automatic multi-model
+selection (**Option B**) is deferred. This plan is **documentation only**;
+no Gemini integration is implemented in this branch yet.
+
 ## Important unfinished work
 
 No cloud AI API, streaming speech-to-text, actual device firmware, real device
