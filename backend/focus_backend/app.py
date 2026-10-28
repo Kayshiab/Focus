@@ -24,7 +24,7 @@ def require_dev_token(x_focus_dev_token: str | None = Header(default=None)) -> N
     expected = os.environ.get("FOCUS_DEV_TOKEN")
     if not expected:
         raise HTTPException(status_code=503, detail="Development token not configured")
-    if not x_focus_dev_token or not secrets.compare_digest(x_focus_dev_token, expected):
+    if not x_focus_dev_token or not secrets.compare_digest(x_focus_dev_token.encode("utf-8"), expected.encode("utf-8")):
         raise HTTPException(status_code=401, detail="Invalid development token")
 
 

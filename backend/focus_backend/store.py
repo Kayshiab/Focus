@@ -187,6 +187,10 @@ def list_tasks() -> list[dict]:
 
 
 def _enqueue(db: sqlite3.Connection, task_id: str, state: str) -> None:
+    # Standalone simulator tasks have no device to receive an update.
+    owner = db.execute("SELECT session_id FROM tasks WHERE id = ?", (task_id,)).fetchone()
+    if owner is None or owner["session_id"] is None:
+        return
     if state in FINAL_STATES or state == UNKNOWN:
         db.execute("INSERT OR IGNORE INTO notifications VALUES (?, ?, ?, ?, NULL)",
                    (str(uuid4()), task_id, state, utc_now()))
@@ -244,6 +248,7 @@ def pending_notifications(session_id: str) -> list[dict]:
         rows = db.execute("SELECT n.id, n.task_id, n.state, n.created_at "
                           "FROM notifications n JOIN tasks t ON n.task_id = t.id "
                           "WHERE n.acknowledged_at IS NULL AND t.session_id = ? "
+                          "AND n.state = t.state "
                           "ORDER BY n.created_at, n.rowid", (session_id,)).fetchall()
         return [as_dict(r) for r in rows]
 
@@ -251,9 +256,8 @@ def pending_notifications(session_id: str) -> list[dict]:
 def acknowledge_notification(session_id: str, notification_id: str) -> bool:
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
-        session = require_session(db, session_id)
-        if session["state"] != "idle":
-            raise InvalidTransition("Cannot acknowledge speech while device is busy")
+        # A receipt describes completed playback, regardless of current device state.
+        require_session(db, session_id)
         row = db.execute("SELECT n.id FROM notifications n "
                          "JOIN tasks t ON n.task_id = t.id "
                          "WHERE n.id = ? AND t.session_id = ?",

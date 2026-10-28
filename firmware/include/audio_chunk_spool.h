@@ -11,7 +11,7 @@ class AudioChunkSpool {
     static_assert(Slots > 0 && ChunkBytes > 0, "Buffer dimensions must be nonzero");
   }
   bool enqueue(const uint8_t* data, size_t len) {
-    if (count_ == Slots || len > ChunkBytes || (len && !data)) {
+    if (overflow_ || count_ == Slots || len > ChunkBytes || (len && !data)) {
       overflow_ = true; return false;
     }
     Chunk& slot = chunks_[(head_ + count_) % Slots];
@@ -26,6 +26,9 @@ class AudioChunkSpool {
     if (!count_ || chunks_[head_].sequence != sequence) return false;
     head_ = (head_ + 1) % Slots; --count_; return true;
   }
+  // Discard this capture before starting a new one. Preserve sequence numbering
+  // so delayed ACKs from the discarded capture cannot consume new chunks.
+  void reset() { head_ = 0; count_ = 0; overflow_ = false; }
   bool overflowed() const { return overflow_; }
   size_t pending_count() const { return count_; }
  private:

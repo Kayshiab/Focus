@@ -125,3 +125,45 @@ def test_duplicate_request_id_cannot_be_reused_by_other_session(api):
     assert collision.status_code == 409
     assert store.get_session(second)["foreground_task_id"] is None
     assert store.get_task(original)["session_id"] == first
+
+@pytest.mark.parametrize('state', ['idle', 'listening', 'processing', 'speaking', 'sleeping'])
+def test_playback_receipt_accepted_after_device_moves_on(api, state):
+    sid = session(api)
+    tid = task(api, 'receipt', sid)
+    store.request_cancel(tid)
+    notification = store.pending_notifications(sid)[0]
+    device(api, sid, state)
+    url = f"/v1/sessions/{sid}/notifications/{notification['id']}/ack"
+    assert api.post(url, headers=H).status_code == 204
+    assert api.post(url, headers=H).status_code == 204
+    device(api, sid, 'idle')
+    assert store.pending_notifications(sid) == []
+
+
+def test_latest_status_replaces_stale_delivery_without_false_receipt(api):
+    sid = session(api)
+    tid = task(api, 'resolved', sid)
+    store.transition(tid, store.WORKING)
+    device(api, sid, 'sleeping')
+    store.transition(tid, store.UNKNOWN)
+    store.transition(tid, store.COMPLETED)
+    device(api, sid, 'idle')
+    pending = store.pending_notifications(sid)
+    assert [n['state'] for n in pending] == [store.COMPLETED]
+    with store.connect() as db:
+        old = db.execute('SELECT acknowledged_at FROM notifications WHERE task_id = ? AND state = ?',
+                         (tid, store.UNKNOWN)).fetchone()
+        assert old['acknowledged_at'] is None
+    assert api.post(f"/v1/sessions/{sid}/notifications/{pending[0]['id']}/ack", headers=H).status_code == 204
+    assert store.pending_notifications(sid) == []
+
+
+def test_standalone_simulator_task_has_no_undeliverable_notification(api):
+    tid = api.post('/v1/tasks', headers=H, json={'client_request_id': 'standalone'}).json()['id']
+    assert api.post(f'/v1/tasks/{tid}/cancel', headers=H).json()['state'] == store.CANCELED
+    with store.connect() as db:
+        assert db.execute('SELECT COUNT(*) FROM notifications WHERE task_id = ?', (tid,)).fetchone()[0] == 0
+
+
+def test_non_ascii_token_returns_authentication_error(api):
+    assert api.get('/v1/tasks', headers={'X-Focus-Dev-Token': b'\xe9'}).status_code == 401
