@@ -65,7 +65,8 @@ def initialize() -> None:
                 client_request_id TEXT NOT NULL UNIQUE,
                 state TEXT NOT NULL,
                 created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
+                updated_at TEXT NOT NULL,
+                session_id TEXT
             );
             CREATE INDEX IF NOT EXISTS idx_tasks_created ON tasks(created_at);
             CREATE TABLE IF NOT EXISTS device_sessions (
@@ -87,6 +88,12 @@ def initialize() -> None:
             CREATE INDEX IF NOT EXISTS idx_notifications_pending
                 ON notifications(acknowledged_at, created_at);
         """)
+        # Upgrade early prototype databases created before tasks had owners.
+        # Existing unassigned tasks remain legacy/local-only data.
+        columns = {row["name"] for row in db.execute("PRAGMA table_info(tasks)")}
+        if "session_id" not in columns:
+            db.execute("ALTER TABLE tasks ADD COLUMN session_id TEXT")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_tasks_session ON tasks(session_id)")
         db.commit()
 
 
@@ -128,7 +135,8 @@ def update_device_state(session_id: str, state: str, playback_task_id: str | Non
         db.execute("BEGIN IMMEDIATE")
         require_session(db, session_id)
         if state == "speaking" and playback_task_id is not None:
-            row = db.execute("SELECT id FROM tasks WHERE id = ?", (playback_task_id,)).fetchone()
+            row = db.execute("SELECT id FROM tasks WHERE id = ? AND session_id = ?",
+                             (playback_task_id, session_id)).fetchone()
             if row is None:
                 raise TaskNotFound(playback_task_id)
         else:
@@ -149,11 +157,13 @@ def create_task(client_request_id: str, session_id: str | None = None) -> tuple[
             require_session(db, session_id)
         row = db.execute("SELECT * FROM tasks WHERE client_request_id = ?", (client_request_id,)).fetchone()
         if row is not None:
+            if row["session_id"] != session_id:
+                raise InvalidTransition("Request ID already used in a different session")
             db.commit()
             return as_dict(row), False
         ident, now = str(uuid4()), utc_now()
-        db.execute("INSERT INTO tasks (id, client_request_id, state, created_at, updated_at) "
-                   "VALUES (?, ?, ?, ?, ?)", (ident, client_request_id, RECEIVED, now, now))
+        db.execute("INSERT INTO tasks (id, client_request_id, state, created_at, updated_at, session_id) "
+                   "VALUES (?, ?, ?, ?, ?, ?)", (ident, client_request_id, RECEIVED, now, now, session_id))
         if session_id is not None:
             # Important: changing foreground never changes existing task states.
             db.execute("UPDATE device_sessions SET foreground_task_id = ?, updated_at = ? "
@@ -231,8 +241,10 @@ def pending_notifications(session_id: str) -> list[dict]:
         session = require_session(db, session_id)
         if session["state"] != "idle":
             return []
-        rows = db.execute("SELECT id, task_id, state, created_at FROM notifications "
-                          "WHERE acknowledged_at IS NULL ORDER BY created_at, rowid").fetchall()
+        rows = db.execute("SELECT n.id, n.task_id, n.state, n.created_at "
+                          "FROM notifications n JOIN tasks t ON n.task_id = t.id "
+                          "WHERE n.acknowledged_at IS NULL AND t.session_id = ? "
+                          "ORDER BY n.created_at, n.rowid", (session_id,)).fetchall()
         return [as_dict(r) for r in rows]
 
 
@@ -242,7 +254,10 @@ def acknowledge_notification(session_id: str, notification_id: str) -> bool:
         session = require_session(db, session_id)
         if session["state"] != "idle":
             raise InvalidTransition("Cannot acknowledge speech while device is busy")
-        row = db.execute("SELECT id FROM notifications WHERE id = ?", (notification_id,)).fetchone()
+        row = db.execute("SELECT n.id FROM notifications n "
+                         "JOIN tasks t ON n.task_id = t.id "
+                         "WHERE n.id = ? AND t.session_id = ?",
+                         (notification_id, session_id)).fetchone()
         if row is None:
             return False
         db.execute("UPDATE notifications SET acknowledged_at = COALESCE(acknowledged_at, ?) "
