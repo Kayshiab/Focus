@@ -22,8 +22,9 @@ This branch now includes a local-only backend task ledger and simulated device s
 No cloud AI API, streaming speech-to-text, actual device firmware, real device
 authentication, account-isolated notifications, contact integration, Gmail OAuth
 or verified email sending is implemented. The task API uses a shared development
-token; notification records are global and therefore only suitable for a
-single-user local simulation. Do not deploy it publicly or use real private
+token; task and notification access still uses a single shared token; session-scoped
+notification filtering is not equivalent to account authentication.
+This remains suitable only for a single-user local simulation. Do not deploy it publicly or use real private
 conversation content. Goldfish defaults remain revisable; see
 [implementation defaults](../docs/v1-implementation-defaults.md).
 
@@ -80,8 +81,9 @@ pytest -q
 
 ## Engineering still pending
 
-Do not implement the tap-to-task selection rule before **Goldfish G01** is decided.
-The backend requires an explicit task ID; device input mapping belongs in firmware.
+The G01 tap rule is implemented as a **provisional policy**, not yet tested on
+the XIAO. The backend requires an explicit task ID for cancellation; the
+physical tap selection must be implemented and tested in firmware.
 **G02/G03/G04/G05/G06** (buffering, voice identity, sleep notifications, canonical
 state model, speech endpointing) also require product decisions and hardware
 experiments. Local SQLite storage is a **development choice**, not a decision about
