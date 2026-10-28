@@ -1,0 +1,96 @@
+import pytest
+from fastapi.testclient import TestClient
+from focus_backend.app import app
+from focus_backend import store
+from focus_backend.email_policy import EmailDraft, EmailApprovalError, matching_contacts
+
+H = {"X-Focus-Dev-Token": "test-secret"}
+
+@pytest.fixture
+def api(tmp_path, monkeypatch):
+    monkeypatch.setenv("FOCUS_DB_PATH", str(tmp_path / "focus.sqlite3"))
+    monkeypatch.setenv("FOCUS_DEV_TOKEN", "test-secret")
+    monkeypatch.setenv("FOCUS_ENABLE_DEMO_ENDPOINTS", "1")
+    with TestClient(app) as client:
+        yield client
+
+def session(api):
+    response = api.post("/v1/sessions", json={"client_session_id": "wearer"}, headers=H)
+    assert response.status_code == 201
+    return response.json()["id"]
+
+def task(api, key, sid):
+    response = api.post("/v1/tasks", json={"client_request_id":key,"session_id":sid},headers=H)
+    assert response.status_code == 201
+    return response.json()["id"]
+
+def device(api, sid, state, playback=None):
+    response = api.put(f"/v1/sessions/{sid}/state",headers=H,
+                       json={"state":state,"playback_task_id":playback})
+    assert response.status_code == 200
+
+def test_background_work_does_not_block_wakeup(api):
+    s = session(api)
+    first = task(api,"first",s)
+    api.post(f"/v1/demo/tasks/{first}/begin",headers=H)
+    device(api,s,"sleeping")
+    assert api.get(f"/v1/sessions/{s}/tap",headers=H).json()["action"] == "start_listening"
+    second = task(api,"second",s)
+    assert store.get_task(first)["state"] == "working"
+    assert store.get_session(s)["foreground_task_id"] == second
+
+def test_old_task_readback_does_not_cancel_new_work(api):
+    s = session(api)
+    old = task(api,"old",s)
+    new = task(api,"new",s)
+    api.post(f"/v1/demo/tasks/{new}/begin",headers=H)
+    device(api,s,"speaking",old)
+    assert api.get(f"/v1/sessions/{s}/tap",headers=H).json()["action"] == "stop_playback"
+    assert store.get_task(new)["state"] == "working"
+    device(api,s,"speaking",new)
+    assert api.get(f"/v1/sessions/{s}/tap",headers=H).json()["action"] == "stop_foreground_and_request_cancel"
+
+def test_duplicate_does_not_change_foreground(api):
+    s = session(api)
+    old = task(api,"old",s)
+    new = task(api,"new",s)
+    assert api.post("/v1/tasks",json={"client_request_id":"old","session_id":s},headers=H).status_code == 200
+    assert store.get_session(s)["foreground_task_id"] == new
+
+def test_waiting_for_approval_cannot_claim_cancel_verified(api):
+    s = session(api)
+    t = task(api,"waiting",s)
+    api.post(f"/v1/demo/tasks/{t}/begin",headers=H)
+    store.transition(t,store.WAITING)
+    assert api.post(f"/v1/tasks/{t}/cancel",headers=H).json()["state"] == "cancellation_requested"
+
+def test_notifications_hold_during_sleep_and_listening(api):
+    s = session(api)
+    t = task(api,"long",s)
+    api.post(f"/v1/demo/tasks/{t}/begin",headers=H)
+    device(api,s,"sleeping")
+    api.post(f"/v1/demo/tasks/{t}/resolve",headers=H,json={"outcome":"completed_verified"})
+    url=f"/v1/sessions/{s}/notifications"
+    assert api.get(url,headers=H).json() == []
+    device(api,s,"listening")
+    assert api.get(url,headers=H).json() == []
+    device(api,s,"idle")
+    queued=api.get(url,headers=H).json()
+    assert len(queued)==1
+    assert queued[0]["state"]=="completed_verified"
+    assert api.post(f"{url}/{queued[0]['id']}/ack",headers=H).status_code==204
+    assert api.get(url,headers=H).json()==[]
+
+def test_draft_send_needs_approved_exact_revision_and_identity():
+    draft=EmailDraft("test@example.com","Hello")
+    digest=draft.digest()
+    with pytest.raises(EmailApprovalError):
+        draft.approve_send(explicit_approval=True,authenticated=False,reviewed_digest=digest)
+    approved=draft.approve_send(explicit_approval=True,authenticated=True,reviewed_digest=digest)
+    assert approved.ready_to_send()
+    assert not approved.revise(body="Updated").ready_to_send()
+    assert not approved.revise(recipient="other@example.com").ready_to_send()
+
+def test_contact_ambiguity_is_not_guessed():
+    contacts=[("Alex Lee","one@example.com"),("Alex Lee","two@example.com")]
+    assert len(matching_contacts("Alex",contacts))==2

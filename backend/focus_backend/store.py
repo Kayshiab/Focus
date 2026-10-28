@@ -1,10 +1,7 @@
-"""SQLite-backed task ledger for the local Focus prototype.
+"""Local SQLite ledger: task execution, device session, notification receipts.
 
-The ledger records task IDs and truthful states, not dictated speech or email
-content. Task transitions are atomic and all operations identify a specific task.
-There is deliberately no global "cancel latest" gesture policy here.
+Prototype-only: no personal data isolation and no external providers.
 """
-
 from __future__ import annotations
 
 import os
@@ -15,7 +12,6 @@ from pathlib import Path
 from typing import Iterator
 from uuid import uuid4
 
-
 RECEIVED = "received"
 WORKING = "working"
 WAITING = "waiting_for_approval"
@@ -24,23 +20,22 @@ CANCELED = "canceled_verified"
 COMPLETED = "completed_verified"
 FAILED = "failed_confirmed"
 UNKNOWN = "outcome_unknown"
-
 FINAL_STATES = frozenset({CANCELED, COMPLETED, FAILED})
 ALLOWED = {
     RECEIVED: {WORKING, CANCELED, FAILED},
     WORKING: {WAITING, CANCEL_REQUESTED, COMPLETED, FAILED, UNKNOWN},
-    WAITING: {WORKING, CANCEL_REQUESTED, CANCELED, FAILED},
+    WAITING: {WORKING, CANCEL_REQUESTED, FAILED},
     CANCEL_REQUESTED: {CANCELED, COMPLETED, FAILED, UNKNOWN},
     UNKNOWN: {CANCELED, COMPLETED, FAILED},
-    CANCELED: set(),
-    COMPLETED: set(),
-    FAILED: set(),
+    CANCELED: set(), COMPLETED: set(), FAILED: set(),
 }
-
+DEVICE_STATES = frozenset({"idle", "listening", "processing", "speaking", "sleeping"})
 
 class TaskNotFound(Exception):
     pass
 
+class SessionNotFound(Exception):
+    pass
 
 class InvalidTransition(Exception):
     pass
@@ -64,8 +59,7 @@ def connect() -> Iterator[sqlite3.Connection]:
 
 def initialize() -> None:
     with connect() as db:
-        db.executescript(
-            """
+        db.executescript("""
             CREATE TABLE IF NOT EXISTS tasks (
                 id TEXT PRIMARY KEY,
                 client_request_id TEXT NOT NULL UNIQUE,
@@ -74,85 +68,143 @@ def initialize() -> None:
                 updated_at TEXT NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_tasks_created ON tasks(created_at);
-            """
-        )
+            CREATE TABLE IF NOT EXISTS device_sessions (
+                id TEXT PRIMARY KEY,
+                client_session_id TEXT NOT NULL UNIQUE,
+                state TEXT NOT NULL,
+                foreground_task_id TEXT,
+                playback_task_id TEXT,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS notifications (
+                id TEXT PRIMARY KEY,
+                task_id TEXT NOT NULL,
+                state TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                acknowledged_at TEXT,
+                UNIQUE(task_id, state)
+            );
+            CREATE INDEX IF NOT EXISTS idx_notifications_pending
+                ON notifications(acknowledged_at, created_at);
+        """)
         db.commit()
 
 
-def to_dict(row: sqlite3.Row) -> dict[str, str]:
+def as_dict(row: sqlite3.Row) -> dict:
     return dict(row)
 
 
-def create_task(client_request_id: str) -> tuple[dict[str, str], bool]:
-    """Return (task, was_created). Reusing the client key never creates a second task."""
+def require_session(db: sqlite3.Connection, session_id: str) -> sqlite3.Row:
+    row = db.execute("SELECT * FROM device_sessions WHERE id = ?", (session_id,)).fetchone()
+    if row is None:
+        raise SessionNotFound(session_id)
+    return row
+
+
+def create_session(client_session_id: str) -> tuple[dict, bool]:
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
-        row = db.execute(
-            "SELECT * FROM tasks WHERE client_request_id = ?", (client_request_id,)
-        ).fetchone()
+        row = db.execute("SELECT * FROM device_sessions WHERE client_session_id = ?", (client_session_id,)).fetchone()
         if row is not None:
             db.commit()
-            return to_dict(row), False
-
-        now = utc_now()
-        task_id = str(uuid4())
-        db.execute(
-            "INSERT INTO tasks (id, client_request_id, state, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (task_id, client_request_id, RECEIVED, now, now),
-        )
-        row = db.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+            return as_dict(row), False
+        ident, now = str(uuid4()), utc_now()
+        db.execute("INSERT INTO device_sessions VALUES (?, ?, ?, ?, ?, ?)",
+                   (ident, client_session_id, "idle", None, None, now))
+        row = require_session(db, ident)
         db.commit()
-        return to_dict(row), True
+        return as_dict(row), True
 
 
-def get_task(task_id: str) -> dict[str, str]:
+def get_session(session_id: str) -> dict:
+    with connect() as db:
+        return as_dict(require_session(db, session_id))
+
+
+def update_device_state(session_id: str, state: str, playback_task_id: str | None = None) -> dict:
+    if state not in DEVICE_STATES:
+        raise InvalidTransition("Invalid device state")
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        require_session(db, session_id)
+        if state == "speaking" and playback_task_id is not None:
+            row = db.execute("SELECT id FROM tasks WHERE id = ?", (playback_task_id,)).fetchone()
+            if row is None:
+                raise TaskNotFound(playback_task_id)
+        else:
+            playback_task_id = None
+        db.execute("UPDATE device_sessions SET state = ?, playback_task_id = ?, "
+                   "updated_at = ? WHERE id = ?",
+                   (state, playback_task_id, utc_now(), session_id))
+        result = require_session(db, session_id)
+        db.commit()
+        return as_dict(result)
+
+
+def create_task(client_request_id: str, session_id: str | None = None) -> tuple[dict, bool]:
+    """Idempotent task creation; only a genuinely new task can become foreground."""
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if session_id is not None:
+            require_session(db, session_id)
+        row = db.execute("SELECT * FROM tasks WHERE client_request_id = ?", (client_request_id,)).fetchone()
+        if row is not None:
+            db.commit()
+            return as_dict(row), False
+        ident, now = str(uuid4()), utc_now()
+        db.execute("INSERT INTO tasks (id, client_request_id, state, created_at, updated_at) "
+                   "VALUES (?, ?, ?, ?, ?)", (ident, client_request_id, RECEIVED, now, now))
+        if session_id is not None:
+            # Important: changing foreground never changes existing task states.
+            db.execute("UPDATE device_sessions SET foreground_task_id = ?, updated_at = ? "
+                       "WHERE id = ?", (ident, now, session_id))
+        row = db.execute("SELECT * FROM tasks WHERE id = ?", (ident,)).fetchone()
+        db.commit()
+        return as_dict(row), True
+
+
+def get_task(task_id: str) -> dict:
     with connect() as db:
         row = db.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
     if row is None:
         raise TaskNotFound(task_id)
-    return to_dict(row)
+    return as_dict(row)
 
 
-def list_tasks() -> list[dict[str, str]]:
+def list_tasks() -> list[dict]:
     with connect() as db:
-        rows = db.execute("SELECT * FROM tasks ORDER BY created_at, id").fetchall()
-    return [to_dict(row) for row in rows]
+        return [as_dict(r) for r in db.execute("SELECT * FROM tasks ORDER BY created_at, id")]
 
 
-def transition(task_id: str, new_state: str) -> dict[str, str]:
-    """Only a trustworthy provider/simulator outcome may advance a task."""
+def _enqueue(db: sqlite3.Connection, task_id: str, state: str) -> None:
+    if state in FINAL_STATES or state == UNKNOWN:
+        db.execute("INSERT OR IGNORE INTO notifications VALUES (?, ?, ?, ?, NULL)",
+                   (str(uuid4()), task_id, state, utc_now()))
+
+
+def transition(task_id: str, new_state: str) -> dict:
+    """Simulator/provider evidence only, never a model's unsupported assertion."""
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         row = db.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
         if row is None:
-            db.rollback()
             raise TaskNotFound(task_id)
         if new_state not in ALLOWED[row["state"]]:
-            db.rollback()
             raise InvalidTransition(f"{row['state']} -> {new_state} not allowed")
-        db.execute(
-            "UPDATE tasks SET state = ?, updated_at = ? WHERE id = ?",
-            (new_state, utc_now(), task_id),
-        )
+        db.execute("UPDATE tasks SET state = ?, updated_at = ? WHERE id = ?",
+                   (new_state, utc_now(), task_id))
+        _enqueue(db, task_id, new_state)
         result = db.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
         db.commit()
-    return to_dict(result)
+        return as_dict(result)
 
 
-def request_cancel(task_id: str) -> dict[str, str]:
-    """Never treat a remote cancellation REQUEST as verified cancellation.
-
-    A newly received task has not begun, so local cancellation is final.
-    Working or approval-waiting tasks may have provider work in flight, so
-    cancellation is only a request until separately confirmed. Unknown and
-    terminal states are not silently reinterpreted.
-    """
+def request_cancel(task_id: str) -> dict:
+    """Received can be canceled locally; work/approval waits need verified stop."""
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         row = db.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
         if row is None:
-            db.rollback()
             raise TaskNotFound(task_id)
         current = row["state"]
         if current == RECEIVED:
@@ -162,10 +214,38 @@ def request_cancel(task_id: str) -> dict[str, str]:
         else:
             new_state = current
         if new_state != current:
-            db.execute(
-                "UPDATE tasks SET state = ?, updated_at = ? WHERE id = ?",
-                (new_state, utc_now(), task_id),
-            )
+            db.execute("UPDATE tasks SET state = ?, updated_at = ? WHERE id = ?",
+                       (new_state, utc_now(), task_id))
+            _enqueue(db, task_id, new_state)
         result = db.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
         db.commit()
-    return to_dict(result)
+        return as_dict(result)
+
+
+def pending_notifications(session_id: str) -> list[dict]:
+    """Don't send speech during sleeping, recording, speaking, or processing.
+
+    Returning a notification never marks it spoken; the device ACKs after playback.
+    """
+    with connect() as db:
+        session = require_session(db, session_id)
+        if session["state"] != "idle":
+            return []
+        rows = db.execute("SELECT id, task_id, state, created_at FROM notifications "
+                          "WHERE acknowledged_at IS NULL ORDER BY created_at, rowid").fetchall()
+        return [as_dict(r) for r in rows]
+
+
+def acknowledge_notification(session_id: str, notification_id: str) -> bool:
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        session = require_session(db, session_id)
+        if session["state"] != "idle":
+            raise InvalidTransition("Cannot acknowledge speech while device is busy")
+        row = db.execute("SELECT id FROM notifications WHERE id = ?", (notification_id,)).fetchone()
+        if row is None:
+            return False
+        db.execute("UPDATE notifications SET acknowledged_at = COALESCE(acknowledged_at, ?) "
+                   "WHERE id = ?", (utc_now(), notification_id))
+        db.commit()
+        return True

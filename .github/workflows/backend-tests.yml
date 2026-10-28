@@ -1,15 +1,9 @@
-name: Backend tests
-
+name: Focus prototype checks
 on:
   push:
-    paths:
-      - "backend/**"
-      - ".github/workflows/backend-tests.yml"
+    paths: ["backend/**", "firmware/**", ".github/workflows/backend-tests.yml"]
   pull_request:
-    paths:
-      - "backend/**"
-      - ".github/workflows/backend-tests.yml"
-
+    paths: ["backend/**", "firmware/**", ".github/workflows/backend-tests.yml"]
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -18,7 +12,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Install backend
-        run: python -m pip install -e "./backend[dev]"
-      - name: Run tests
-        run: python -m pytest -q backend/tests
+      - run: python -m pip install -e "./backend[dev]"
+      - run: python -m pytest -q backend/tests
+      - run: g++ -std=c++11 -Wall -Wextra -Werror firmware/tests/test_input_policy.cpp -o /tmp/focus-input && /tmp/focus-input
+      - run: g++ -std=c++11 -Wall -Wextra -Werror firmware/tests/test_audio_chunk_spool.cpp -o /tmp/focus-spool && /tmp/focus-spool
