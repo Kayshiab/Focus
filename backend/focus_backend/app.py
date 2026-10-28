@@ -141,7 +141,7 @@ def tap_policy(session_id: str) -> dict:
 def create_task(payload: NewTask, response: Response) -> dict:
     try:
         task, created = store.create_task(payload.client_request_id, payload.session_id)
-    except store.SessionNotFound as exc:
+    except (store.SessionNotFound, store.InvalidTransition) as exc:
         raise error(exc) from None
     response.status_code = 201 if created else 200
     return task
