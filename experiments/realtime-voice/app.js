@@ -74,8 +74,13 @@ async function start() {
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     });
+    // Stop may have been pressed while the permission prompt was open.
+    // In that case cleanup ran before the stream existed: release it here.
+    if (id !== generation) {
+      for (const track of stream.getTracks()) track.stop();
+      return;
+    }
     active.stream = stream;
-    ensureCurrent(id);
 
     const pc = new RTCPeerConnection();
     active.pc = pc;
