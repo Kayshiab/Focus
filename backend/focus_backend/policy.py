@@ -9,6 +9,9 @@ def decide_tap(device_state: str, foreground_task_state: str | None,
         return "stop_local_capture"
     if device_state == "speaking" and not playing_foreground:
         return "stop_playback"
+    # TODO (live device test): Tapping during foreground speech currently requests
+    # task cancellation, rather than stopping playback only. Verify the intended
+    # wearer behavior in a real run before changing this policy.
     if device_state in {"speaking", "processing"} and foreground_task_state in {
         "received", "working", "waiting_for_approval", "cancellation_requested"
     }:
