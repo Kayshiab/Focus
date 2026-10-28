@@ -25,7 +25,7 @@ function harness(microphone) {
     navigator: { mediaDevices: { getUserMedia: microphone } },
     RTCPeerConnection: class { constructor() { throw Error("Should not open connection in this test"); } },
     fetch: () => { requests++; throw Error("Unexpected network request"); },
-    setTimeout, clearTimeout,
+    setTimeout, clearTimeout, AbortController,
   };
   vm.runInNewContext(source, environment);
   return { elements, listeners, getRequests: () => requests };
