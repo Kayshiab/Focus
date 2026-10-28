@@ -29,7 +29,7 @@ FINAL_STATES = frozenset({CANCELED, COMPLETED, FAILED})
 ALLOWED = {
     RECEIVED: {WORKING, CANCELED, FAILED},
     WORKING: {WAITING, CANCEL_REQUESTED, COMPLETED, FAILED, UNKNOWN},
-    WAITING: {WORKING, CANCELED, FAILED},
+    WAITING: {WORKING, CANCEL_REQUESTED, CANCELED, FAILED},
     CANCEL_REQUESTED: {CANCELED, COMPLETED, FAILED, UNKNOWN},
     UNKNOWN: {CANCELED, COMPLETED, FAILED},
     CANCELED: set(),
@@ -143,9 +143,10 @@ def transition(task_id: str, new_state: str) -> dict[str, str]:
 def request_cancel(task_id: str) -> dict[str, str]:
     """Never treat a remote cancellation REQUEST as verified cancellation.
 
-    In received/waiting states no external operation is running, so local
-    cancellation is final. In working state the request is pending provider
-    verification. Unknown/terminal states must not be silently reinterpreted.
+    A newly received task has not begun, so local cancellation is final.
+    Working or approval-waiting tasks may have provider work in flight, so
+    cancellation is only a request until separately confirmed. Unknown and
+    terminal states are not silently reinterpreted.
     """
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -154,9 +155,9 @@ def request_cancel(task_id: str) -> dict[str, str]:
             db.rollback()
             raise TaskNotFound(task_id)
         current = row["state"]
-        if current in {RECEIVED, WAITING}:
+        if current == RECEIVED:
             new_state = CANCELED
-        elif current == WORKING:
+        elif current in {WORKING, WAITING}:
             new_state = CANCEL_REQUESTED
         else:
             new_state = current
