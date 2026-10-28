@@ -19,9 +19,9 @@ This branch now includes a local-only backend task ledger and simulated device s
 
 ## Important unfinished work
 
-No cloud AI API, streaming speech-to-text, actual device firmware, real device
+The task simulator has no cloud AI execution. Actual device firmware, real device
 authentication, account-isolated notifications, contact integration, Gmail OAuth
-or verified email sending is implemented. The task API uses a shared development
+and verified email sending are not implemented. The task API uses a shared development
 token; task and notification access still uses a single shared token; session-scoped
 notification filtering is not equivalent to account authentication.
 This remains suitable only for a single-user local simulation. Do not deploy it publicly or use real private
@@ -92,3 +92,10 @@ consumer-data retention or deployed cloud infrastructure.
 **Next engineering step:** integrate a single cloud AI request behind an interface,
 then implement audio transport with measured XIAO ESP32-S3 capabilities. Real-world
 action connectors must enforce permissions and independently verify results.
+
+## Optional Gemini computer voice experiment
+
+See [setup, plan review, protocol and manual acceptance](../docs/gemini-computer-voice.md).
+This adds a server-to-server Gemini adapter and local Python microphone/speaker
+client through `/v1/voice`. It does not execute tasks or change their states.
+Live audio and account free-tier access still require manual verification.
