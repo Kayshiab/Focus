@@ -18,6 +18,7 @@ function cleanup(message = "Disconnected. Your microphone is off.") {
   generation++;
   const active = current;
   current = null;
+  if (active?.setupLimit) clearTimeout(active.setupLimit);
   if (active?.sessionLimit) clearTimeout(active.sessionLimit);
   if (active) {
     active.abort.abort();
@@ -63,7 +64,7 @@ async function start() {
   }
 
   const id = ++generation;
-  const active = { abort: new AbortController(), pc: null, dc: null, stream: null, sessionLimit: null };
+  const active = { abort: new AbortController(), pc: null, dc: null, stream: null, sessionLimit: null, setupLimit: null };
   current = active;
   startButton.disabled = true;
   stopButton.disabled = false;
@@ -81,6 +82,10 @@ async function start() {
       return;
     }
     active.stream = stream;
+    // Bound setup once capture starts; Stop still works during permission prompts.
+    active.setupLimit = setTimeout(() => {
+      if (id === generation) cleanup("Voice setup timed out. Your microphone is off. Try again.");
+    }, 30 * 1000);
 
     const pc = new RTCPeerConnection();
     active.pc = pc;
@@ -92,6 +97,8 @@ async function start() {
     pc.addEventListener("connectionstatechange", () => {
       if (id !== generation) return;
       if (pc.connectionState === "connected") {
+        clearTimeout(active.setupLimit);
+        active.setupLimit = null;
         status("Connected. Speak naturally. This demo ends automatically after 10 minutes.");
         if (!active.sessionLimit) {
           active.sessionLimit = setTimeout(() => {
